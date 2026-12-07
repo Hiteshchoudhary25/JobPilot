@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 import os
 import yaml
 from core.models import JobPosting, ApplicationRecord, EmailRecord, ApplicationStatus
@@ -25,12 +25,12 @@ def test_llm_fit_and_email_generation():
 
     llm = LLMAssistant()
     score, reason = llm.evaluate_fit(
-        "Salesforce Developer",
-        "Looking for an engineer with Java, Salesforce Admin, and API integration experience.",
+        "Python Backend Developer",
+        "Looking for an engineer with Python, FastAPI, REST APIs, and SQL experience.",
         profile
     )
     assert score >= 70
-    assert "salesforce" in reason.lower() or "java" in reason.lower()
+    assert "python" in reason.lower() or "fastapi" in reason.lower()
 
     email_data = llm.generate_cold_email(
         "Salesforce Developer",

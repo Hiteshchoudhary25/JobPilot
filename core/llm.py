@@ -33,101 +33,123 @@ class LLMAssistant:
                     self.genai_model = None
 
     def evaluate_fit(self, job_title: str, job_description: str, profile: Dict[str, Any]) -> Tuple[int, str]:
-        """Calculates a match percentage score (0-100) and rationale."""
+        """Calculates a match percentage score (0-100) and rationale from the candidate profile."""
         user_skills = [s.lower() for s in profile.get("skills", {}).get("primary", [])]
         user_skills += [s.lower() for s in profile.get("skills", {}).get("secondary", [])]
+        preferred_roles = [r.lower() for r in profile.get("job_preferences", {}).get("preferred_roles", [])]
+        years_exp = profile.get("answers_to_common_questions", {}).get("years_of_experience", 0)
 
         text_to_check = f"{job_title} {job_description}".lower()
         title_lower = job_title.lower()
         matched_skills = [skill for skill in user_skills if skill in text_to_check]
 
-        # --- Salesforce core signal ---
-        is_salesforce_role = any(w in title_lower for w in [
-            "salesforce", "crm developer", "apex", "lwc", "lightning", "agentforce", "vlocity"
-        ])
+        # Reject senior/leadership titles immediately for fresher profile
+        if years_exp == 0 and re.search(
+            r"\b(senior|sr\.?|lead|principal|staff|architect|manager|director|head|vp|chief|sme|sde[\s-]*(?:2|3|ii|iii)|level[\s-]*[2345]|l[456])\b",
+            title_lower,
+        ):
+            return 25, f"Senior role ineligible for fresher profile: {job_title}"
 
-        # --- Irrelevant tech penalty: if title is clearly NOT Salesforce, cap score ---
-        IRRELEVANT_TECH = [
-            "react", "reactjs", "angular", "vue", "laravel", "shopify", "ui/ux",
-            "android", "ios", "flutter", "django", "rails", "ruby", "php",
-            "wordpress", "magento", "front-end", "frontend", "graphic design",
-            "game developer", "blockchain", "solidity", "devops only", "sre",
+        # Penalize stacks clearly unrelated to the candidate's primary Python/Backend/AI stack
+        irrelevant_tech = [
+            "wordpress", "shopify", "magento", "drupal", "php", "laravel",
+            "graphic design", "game developer", "blockchain", "solidity",
+            "salesforce", "vlocity", "apex", "lwc", "sap", "servicenow",
+            "ruby", "rails", ".net", "c#", "golang", "ios", "android", "flutter",
+            "java developer", "spring boot",
         ]
-        is_irrelevant = any(tech in title_lower for tech in IRRELEVANT_TECH)
-        if is_irrelevant:
-            return 30, f"Irrelevant tech stack for Salesforce-focused search: {job_title}"
+        if any(tech in title_lower and tech not in user_skills for tech in irrelevant_tech) and "python" not in title_lower:
+            return 30, f"Non-Python / unrelated stack for candidate profile: {job_title}"
+
+        role_match = any(
+            role in title_lower or any(tok in title_lower for tok in role.split() if len(tok) > 2)
+            for role in preferred_roles
+        )
+        core_title_keywords = [
+            "python", "software", "sde", "backend", "ai", "ml", "machine learning",
+            "llm", "full stack", "fullstack", "fastapi", "developer", "engineer", "intern",
+        ]
+        has_core_signal = role_match or any(w in title_lower for w in core_title_keywords)
+        has_python_signal = any(k in text_to_check for k in ["python", "fastapi", "django", "flask", "langchain", "llm"])
 
         base_score = 50
-        if len(user_skills) > 0:
-            match_ratio = len(matched_skills) / max(5, len(user_skills[:8]))
-            score = int(base_score + min(45, match_ratio * 50))
+        if user_skills:
+            match_ratio = len(matched_skills) / max(4, len(user_skills[:8]))
+            score = int(base_score + min(40, match_ratio * 46))
         else:
             score = 65
 
-        # Salesforce/CRM/Java alignment bonus
-        if is_salesforce_role and any(s in ["salesforce", "java"] for s in user_skills):
-            score = min(98, score + 12)
-        elif not is_salesforce_role:
-            score = min(score, 68)
+        if has_core_signal:
+            score = min(98, score + 8)
+        else:
+            score = min(score, 60)
+
+        if has_python_signal:
+            score = min(99, score + 8)
 
         matched_str = ", ".join(matched_skills[:5]) if matched_skills else "General engineering alignment"
-        reason = f"Matched skills: {matched_str}. Experience aligned."
+        reason = f"Matched skills: {matched_str}. Profile aligned."
         return max(30, min(99, score)), reason
 
     def generate_cold_email(self, job_title: str, company: str, job_description: str, profile: Dict[str, Any]) -> Dict[str, str]:
-        """Generates a personalized recruiter cold email pitch."""
+        """Generates a concise 3-bullet recruiter cold email pitch."""
         personal = profile.get("personal_info", {})
         candidate_name = personal.get("full_name", "Candidate")
         phone = personal.get("phone", "")
         linkedin = personal.get("linkedin_url", "")
         portfolio = personal.get("portfolio_url", "")
         github = personal.get("github_url", "")
-        skills_summary = ", ".join(profile.get("skills", {}).get("primary", ["Java", "Salesforce", "Software Engineering"])[:4])
-        years_exp = profile.get("answers_to_common_questions", {}).get("years_of_experience", 1)
+        primary_lang = profile.get("answers_to_common_questions", {}).get("primary_programming_language", "Python")
+        skills_list = profile.get("skills", {}).get("primary", [primary_lang, "FastAPI", "REST APIs", "SQL"])
+        skills_summary = ", ".join(skills_list[:4])
+        years_exp = profile.get("answers_to_common_questions", {}).get("years_of_experience", 0)
+        exp_label = "Fresher" if years_exp == 0 else f"{years_exp}+ Yrs Exp"
 
-        subject = f"Application: {job_title} - {candidate_name} ({years_exp}+ Years Exp | {skills_summary})"
+        subject = f"Application: {job_title} - {candidate_name} ({exp_label} | {skills_summary})"
 
-        links_section = []
-        if linkedin:
-            links_section.append(f"- LinkedIn: {linkedin}")
-        if github:
-            links_section.append(f"- GitHub: {github}")
-        if portfolio:
-            links_section.append(f"- Portfolio: {portfolio}")
-        links_text = "\n".join(links_section)
+        links = [url for url in (linkedin, github, portfolio) if url]
+        links_suffix = f" ({' | '.join(links)})" if links else ""
+        contact_parts = [p for p in (candidate_name, personal.get("email", ""), phone) if p]
+        contact_line = " | ".join(contact_parts)
 
-        body = f"""Hi Hiring Team at {company},
-
-I came across your opening for the {job_title} role and wanted to reach out directly to express my strong interest in joining your team.
-
-With practical software engineering and enterprise integration experience specializing in {skills_summary}, I have built and validated enterprise platform components, API integrations, and robust automated validation workflows.
-
-Given {company}'s requirements for this role, I believe my background in {skills_summary} and solid foundation in OOPs and data validation would allow me to make an immediate, positive contribution to your engineering team.
-
-I have attached my resume for your review. You can also review my profiles here:
-{links_text}
-
-I would welcome the opportunity to connect for a brief 10-15 minute conversation. Thank you for your time and consideration!
-
-Best regards,
-
-{candidate_name}
-{personal.get("email", "")}
-{phone}
-"""
+        body = (
+            f"Hi {company} Team — {job_title}:\n"
+            f"- {exp_label} {primary_lang} Engineer ({skills_summary}) with backend & AI internship experience.\n"
+            f"- Built FastAPI, REST API & LLM projects; resume attached{links_suffix}.\n"
+            f"- Available immediately | {contact_line}"
+        )
         return {"subject": subject, "body": body}
+
+    def _build_candidate_summary(self, profile: Dict[str, Any]) -> str:
+        """Builds a concise candidate summary from the loaded user profile."""
+        personal = profile.get("personal_info", {})
+        comp = profile.get("compensation_and_notice", {})
+        edu = (profile.get("education") or [{}])[0]
+        answers = profile.get("answers_to_common_questions", {})
+        skills = ", ".join((profile.get("skills", {}).get("primary") or [])[:6])
+        primary_lang = answers.get("primary_programming_language", "Python")
+        return (
+            f"Name: {personal.get('full_name', 'Candidate')}\n"
+            f"Experience Level: {answers.get('experience_level', 'Fresher')} "
+            f"({answers.get('years_of_experience', 0)} yrs full-time, {answers.get('total_internships', 1)} internship)\n"
+            f"Primary Programming Language: {primary_lang}\n"
+            f"Skills: {skills}\n"
+            f"Summary: {profile.get('professional_summary', '').strip()}\n"
+            f"Education: {edu.get('degree', '')} from {edu.get('institution', '')} ({edu.get('graduation_year', '')}).\n"
+            f"Notice Period: {comp.get('notice_period_days', 0)} days. "
+            f"Current CTC: {comp.get('current_ctc_lpa', 0)} LPA. "
+            f"Expected CTC: {comp.get('expected_ctc_lpa', 9)} LPA. "
+            f"Expected Internship Stipend: {comp.get('expected_internship_stipend_inr', 35000)} INR/month.\n"
+            f"Location: {personal.get('location', 'India')}. "
+            f"Willing to relocate: {answers.get('willing_to_relocate', True)}. Sponsorship needed: No."
+        )
 
     def answer_form_question(self, question: str, profile: Dict[str, Any], input_type: str = "text", max_length: Optional[int] = None) -> str:
         """Generates intelligent, highly accurate answers to custom application screening questions."""
         # 1. Try AI generation via Gemini if available
         if self.genai_model:
             try:
-                candidate_summary = (
-                    f"Name: {profile.get('personal_info', {}).get('full_name', 'Hitesh Choudhary')}\n"
-                    f"Experience: Graduate Engineer at Coforge Ltd, working with Java, Salesforce platforms, REST API validation, SQL.\n"
-                    f"LeetCode: 700+ solved in Java. Education: B.Tech in Computer Science from JECRC University (GPA 8.4).\n"
-                    f"Notice Period: 30 days. Current CTC: 4.25 LPA. Expected CTC: 6.00 LPA. Location: Noida, India. Willing to relocate: Yes. Sponsorship needed: No."
-                )
+                candidate_summary = self._build_candidate_summary(profile)
                 type_constraint = "Respond with ONLY an integer or decimal number, no letters or units." if input_type == "number" else "Respond concisely and professionally."
                 length_constraint = f"Maximum length {max_length} characters." if max_length else "Under 150 characters."
 
@@ -168,9 +190,9 @@ Best regards,
         # 1. Try Gemini option selection if available
         if self.genai_model:
             try:
+                candidate_summary = self._build_candidate_summary(profile)
                 prompt = (
-                    f"Candidate Profile: Software Engineer with 1+ year experience in Java and Salesforce at Coforge. "
-                    f"B.Tech in Computer Science (GPA 8.4). Notice: 30 days. Authorized in India, no visa sponsorship needed. Location: Noida, willing to relocate.\n\n"
+                    f"Candidate Profile:\n{candidate_summary}\n\n"
                     f"Form Question: \"{question}\"\n"
                     f"Available Options: {valid_opts}\n\n"
                     f"Which ONE exact option from the list should the candidate select? Return ONLY the exact text of that option."
@@ -200,6 +222,9 @@ Best regards,
             # Notice period in days
             if any(w in q_lower for w in ["notice", "serving"]):
                 return str(comp.get("notice_period_days", 30))
+            # Internship stipend
+            if "stipend" in q_lower:
+                return str(comp.get("expected_internship_stipend_inr", 35000))
             # CTC in hundreds
             if any(w in q_lower for w in ["100", "hundred", "/ 100", "/100"]):
                 return str(comp.get("expected_ctc_hundreds", 6000) if any(w in q_lower for w in ["expected", "desired"]) else comp.get("current_ctc_hundreds", 4250))
@@ -221,38 +246,36 @@ Best regards,
             if any(w in q_lower for w in ["graduation year", "passing year", "year of completion"]):
                 return str(education.get("graduation_year", 2026))
             # Skill years:
-            if any(w in q_lower for w in ["java", "dsa", "oops"]):
-                return "2"
-            if any(w in q_lower for w in ["salesforce", "apex", "lwc", "lightning", "admin", "crm"]):
-                return "1"
-            if any(w in q_lower for w in ["selenium", "test", "testing", "qa", "automation"]):
-                return "1"
-            if any(w in q_lower for w in ["sql", "database", "snowflake"]):
-                return "1"
-            if any(w in q_lower for w in ["python", "ml"]):
-                return "1"
-            return str(answers.get("years_of_experience", 1))
+            default_yrs = str(answers.get("years_of_experience", 0))
+            if any(w in q_lower for w in ["python", "fastapi", "rest", "api", "sql"]):
+                return "1" if int(answers.get("years_of_experience", 0)) == 0 else default_yrs
+            return default_yrs
 
         # 2. Text / Textarea inputs
+        if any(w in q_lower for w in ["primary programming language", "main programming language", "preferred programming language", "primary language"]):
+            return answers.get("primary_programming_language", "Python")
         # Education details
         if any(w in q_lower for w in ["highest qualification", "highest degree", "highest level of education", "degree"]):
-            return education.get("degree", "Bachelor of Technology in Computer Science")
+            return education.get("degree", "Bachelor of Engineering in Computer Science")
         if any(w in q_lower for w in ["university", "college", "institution", "school"]):
-            return education.get("institution", "JECRC University")
+            return education.get("institution", "R.N. Shetty Institute of Technology")
         if any(w in q_lower for w in ["major", "specialization", "branch", "field of study"]):
-            return "Computer Science and Engineering"
+            return education.get("specialization", "Artificial Intelligence and Data Science")
         if any(w in q_lower for w in ["graduation year", "year of pass", "year of graduation"]):
-            return str(education.get("graduation_year", 2026))
+            return str(education.get("graduation_year", 2027))
 
         # Notice Period
         if any(w in q_lower for w in ["notice period", "notice days", "how soon can you join", "joining time"]):
-            return f"{comp.get('notice_period_days', 30)} days (negotiable)"
+            days = comp.get("notice_period_days", 0)
+            return "Immediate" if days == 0 else f"{days} days (negotiable)"
 
-        # CTC
+        # Stipend & CTC
+        if "stipend" in q_lower:
+            return f"{comp.get('expected_internship_stipend_inr', 35000)} INR/month"
         if any(w in q_lower for w in ["current ctc", "current salary", "present ctc"]):
-            return f"{comp.get('current_ctc_lpa', 4.25)} LPA"
+            return f"{comp.get('current_ctc_lpa', 0)} LPA"
         if any(w in q_lower for w in ["expected ctc", "expected salary"]):
-            return f"{comp.get('expected_ctc_lpa', 6.0)} LPA"
+            return f"{comp.get('expected_ctc_lpa', 9)} LPA"
 
         # Work authorization / Sponsorship
         if any(w in q_lower for w in ["sponsorship", "visa", "require sponsorship"]):
@@ -270,9 +293,7 @@ Best regards,
 
         # Experience & Skill checks
         if any(w in q_lower for w in ["years of experience", "how many years"]):
-            if any(w in q_lower for w in ["java", "dsa"]):
-                return "2"
-            return str(answers.get("years_of_experience", 1))
+            return str(answers.get("years_of_experience", 0))
 
         # Boolean inquiry ("Do you have experience...", "Have you worked with...")
         if any(q_lower.startswith(prefix) for prefix in ["do you", "have you", "are you", "can you", "will you"]):
@@ -283,10 +304,8 @@ Best regards,
 
         # Open-ended motivation / summary questions
         if any(w in q_lower for w in ["why should we hire", "why are you interested", "tell us about yourself", "cover letter", "summary", "briefly describe"]):
-            desc = (
-                "Software Engineer with 1+ year of hands-on experience developing and validating enterprise Java components "
-                "integrated with Salesforce, Snowflake, and core backend databases at Coforge. Strong foundation in OOPs and DSA "
-                "with 700+ LeetCode problems solved in Java, REST API validation, and automated testing."
+            desc = (profile.get("professional_summary") or "").strip() or (
+                "Software Engineer with hands-on experience in Python, REST APIs, FastAPI, databases, and AI-powered applications."
             )
             return desc[:max_length] if max_length else desc
 
@@ -316,9 +335,17 @@ Best regards,
 
         # 4. Notice Period
         if any(w in q_lower for w in ["notice", "joining", "how soon"]):
-            for opt in options:
-                if any(w in opt.lower() for w in ["30 days", "1 month", "immediate", "15 days", "< 1 month", "less than 30", "1 to 30"]):
-                    return opt
+            notice_days = profile.get("compensation_and_notice", {}).get("notice_period_days", 0)
+            if notice_days == 0:
+                priority_terms = [r"\bimmediate", r"\b0\s*days?\b", r"\b15\s*days?\b", r"<\s*1\s*month", r"less than 30", r"\b1\s*month\b", r"\b30\s*days?\b"]
+            elif notice_days <= 15:
+                priority_terms = [r"\b15\s*days?\b", r"\bimmediate", r"\b0\s*days?\b", r"<\s*1\s*month", r"less than 30", r"\b1\s*month\b", r"\b30\s*days?\b"]
+            else:
+                priority_terms = [r"\b30\s*days?\b", r"\b1\s*month\b", r"\bimmediate", r"\b15\s*days?\b", r"<\s*1\s*month", r"less than 30", r"\b1 to 30\b"]
+            for pattern in priority_terms:
+                for opt in options:
+                    if re.search(pattern, opt.lower()):
+                        return opt
 
         # 5. Gender
         if any(w in q_lower for w in ["gender", "sex"]):
@@ -328,11 +355,25 @@ Best regards,
                 if "prefer not to say" in opt.lower() or "decline" in opt.lower():
                     return opt
 
+        # 5b. Primary programming language
+        if any(w in q_lower for w in ["programming language", "primary language", "preferred language"]):
+            primary_lang = profile.get("answers_to_common_questions", {}).get("primary_programming_language", "Python").lower()
+            for opt in options:
+                if primary_lang in opt.lower():
+                    return opt
+
         # 6. Experience brackets
         if any(w in q_lower for w in ["experience", "years"]):
-            for opt in options:
-                if any(w in opt.lower() for w in ["1-2", "1 to 2", "0-2", "1-3", "1 year", "1+ year"]):
-                    return opt
+            yrs = profile.get("answers_to_common_questions", {}).get("years_of_experience", 0)
+            brackets = (
+                ["fresher", "0-1", "0 to 1", "less than 1", "0 year", "entry", "intern", "0-2"]
+                if yrs == 0
+                else ["0-1", "1-2", "1 to 2", "0-2", "1 year"]
+            )
+            for b in brackets:
+                for opt in options:
+                    if b in opt.lower():
+                        return opt
 
         # 7. English / Communication Proficiency
         if any(w in q_lower for w in ["english", "communication", "language"]):

@@ -22,6 +22,7 @@ class NaukriScraper(BaseScraper):
         found_jobs: List[JobPosting] = []
         seen_ids: Set[str] = set()
 
+        exp_min = int(search_params.get("experience_range_years", {}).get("min", 0))
         valid_locs = [l for l in locations if l.lower() not in ["india", "remote"]]
         if not valid_locs:
             valid_locs = ["Ahmedabad", "Jaipur"]
@@ -41,18 +42,18 @@ class NaukriScraper(BaseScraper):
                 )
                 page = context.pages[0] if context.pages else context.new_page()
 
-                for title in titles:
+                for title in titles[:8]:
                     if len(found_jobs) >= limit:
                         break
                     
                     title_slug = re.sub(r"[^a-zA-Z0-9]+", "-", title.strip().lower()).strip("-")
 
-                    for loc in valid_locs:
+                    for loc in valid_locs[:5]:
                         if len(found_jobs) >= limit:
                             break
 
                         loc_slug = re.sub(r"[^a-zA-Z0-9]+", "-", loc.strip().lower()).strip("-")
-                        url = f"https://www.naukri.com/{title_slug}-jobs-in-{loc_slug}"
+                        url = f"https://www.naukri.com/{title_slug}-jobs-in-{loc_slug}?experience={exp_min}"
 
                         try:
                             page.goto(url, wait_until="domcontentloaded", timeout=25000)
@@ -69,6 +70,8 @@ class NaukriScraper(BaseScraper):
                                 t_el = card.query_selector("a.title")
                                 comp_el = card.query_selector("a.comp-name")
                                 loc_el = card.query_selector(".locWdth, .loc-wrap, .location")
+                                exp_el = card.query_selector(".expwdth, .exp-wrap, .experience")
+                                sal_el = card.query_selector(".sal-wrap, .sal, span[class*='sal']")
                                 desc_el = card.query_selector(".job-desc, .ni-job-tuple-icon-srp-description, .ellipsis")
 
                                 if not t_el:
@@ -78,7 +81,16 @@ class NaukriScraper(BaseScraper):
                                 job_url = t_el.get_attribute("href") or ""
                                 company = comp_el.inner_text().strip() if comp_el else "Confidential"
                                 job_loc = loc_el.inner_text().strip() if loc_el else loc
+                                exp_text = exp_el.inner_text().strip() if exp_el else ""
+                                sal_text = sal_el.inner_text().strip() if sal_el else ""
                                 desc_snippet = desc_el.inner_text().strip() if desc_el else ""
+                                prefix_parts = []
+                                if exp_text:
+                                    prefix_parts.append(f"Experience: {exp_text}.")
+                                if sal_text and "not disclosed" not in sal_text.lower():
+                                    prefix_parts.append(f"Salary: {sal_text}.")
+                                if prefix_parts:
+                                    desc_snippet = f"{' '.join(prefix_parts)} {desc_snippet}".strip()
 
                                 raw_id = card.get_attribute("data-job-id")
                                 if not raw_id:

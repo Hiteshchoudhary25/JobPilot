@@ -21,12 +21,14 @@ class BrowserSessionManager:
     LOGGED_IN_INDICATORS = {
         'linkedin': ['linkedin.com/feed', 'linkedin.com/in/', 'linkedin.com/mynetwork', 'linkedin.com/jobs'],
         'naukri':   ['naukri.com/mnjuser', 'naukri.com/user', 'naukri.com/home'],
-        'indeed':   ['indeed.com/account', 'indeed.com/myjobs'],
+        'indeed':   ['indeed.com/account', 'indeed.com/myjobs', 'in.indeed.com'],
+        'hirist':   ['hirist.tech/my', 'hirist.com/my', 'hirist.tech/search', 'hirist.com/search'],
     }
     LOGIN_WALL_INDICATORS = {
         'linkedin': ['linkedin.com/login', 'authwall', 'uas/login'],
         'naukri':   ['nlogin'],
         'indeed':   ['secure.indeed.com/auth'],
+        'hirist':   ['hirist.tech/login', 'hirist.com/login'],
     }
 
     def _is_logged_in(self, url: str, platform: str) -> bool:
@@ -44,12 +46,14 @@ class BrowserSessionManager:
         feed_urls = {
             'linkedin': 'https://www.linkedin.com/feed/',
             'naukri':   'https://www.naukri.com/',
-            'indeed':   'https://www.indeed.com/',
+            'indeed':   'https://in.indeed.com/',
+            'hirist':   'https://www.hirist.tech/',
         }
         login_urls = {
             'linkedin': 'https://www.linkedin.com/login',
             'naukri':   'https://www.naukri.com/nlogin/login',
             'indeed':   'https://secure.indeed.com/auth',
+            'hirist':   'https://www.hirist.tech/login',
         }
         # Try feed URL first to detect if already logged in
         start_url = feed_urls.get(platform, login_urls.get(platform, 'https://www.google.com'))

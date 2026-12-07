@@ -77,6 +77,7 @@ class LinkedInScraper(BaseScraper):
 
                 console.print(f"[dim]  Checking LinkedIn: '{title}' in '{loc}' (found {len(found_jobs)}/{limit})...[/dim]")
 
+                max_exp = int(search_params.get("experience_range_years", {}).get("max", 1))
                 params = {
                     "keywords": title,
                     "location": loc,
@@ -84,6 +85,8 @@ class LinkedInScraper(BaseScraper):
                     "f_AL": "true",  # Prioritize Easy Apply jobs
                     "start": 0
                 }
+                if max_exp <= 1:
+                    params["f_E"] = "1,2"  # Internship + Entry level only
 
                 try:
                     url = f"{self.BASE_SEARCH_URL}?{urllib.parse.urlencode(params)}"
@@ -214,26 +217,23 @@ class LinkedInScraper(BaseScraper):
                         inp.fill("")
                         if page:
                             page.wait_for_timeout(200)
-                        # Type 'Noida' to trigger LinkedIn's typeahead API
-                        inp.press_sequentially("Noida", delay=100)
+                        city_query = target_loc.split(",")[0].strip() or "Bengaluru"
+                        inp.press_sequentially(city_query, delay=100)
                         if page:
                             page.wait_for_timeout(800)
-                            # Locate suggestion matching Noida, Uttar Pradesh, India
-                            selected = page.evaluate("""() => {
+                            selected = page.evaluate("""(city) => {
+                                const c = (city || '').toLowerCase();
                                 const items = Array.from(document.querySelectorAll(
                                     ".basic-typeahead__selectable-result, [role='listbox'] [role='option'], .artdeco-typeahead__result, div.typeahead-result, .artdeco-typeahead__results li, div[role='option'], li[role='option']"
                                 ));
-                                const match = items.find(el => {
-                                    const t = (el.textContent || '').toLowerCase();
-                                    return t.includes('noida, uttar pradesh') || t.includes('noida, up');
-                                }) || items.find(el => (el.textContent || '').toLowerCase().includes('noida'))
-                                   || items[0];
+                                const match = items.find(el => (el.textContent || '').toLowerCase().includes(c))
+                                    || items[0];
                                 if (match) {
                                     match.click();
                                     return true;
                                 }
                                 return false;
-                            }""")
+                            }""", city_query)
                             if not selected:
                                 inp.press("ArrowDown")
                                 page.wait_for_timeout(200)
@@ -244,8 +244,9 @@ class LinkedInScraper(BaseScraper):
 
                     # Ensure input has the target location text if typeahead didn't close
                     try:
+                        city_query = target_loc.split(",")[0].strip().lower()
                         val_now = (inp.input_value() or "").strip()
-                        if not val_now or "uttar pradesh" not in val_now.lower():
+                        if not val_now or (city_query and city_query not in val_now.lower()):
                             inp.fill(target_loc)
                             inp.dispatch_event("input")
                             inp.dispatch_event("change")
@@ -272,9 +273,14 @@ class LinkedInScraper(BaseScraper):
                     inp.dispatch_event("change")
                     continue
 
-                # 4. CTC / Compensation / Salary
-                if any(w in combined_label for w in ["ctc", "salary", "compensation", "package", "pay"]):
+                # 4. CTC / Compensation / Salary / Stipend
+                if any(w in combined_label for w in ["ctc", "salary", "compensation", "package", "pay", "stipend"]):
                     if curr_val and not has_error:
+                        continue
+                    if "stipend" in combined_label:
+                        inp.fill(str(comp.get("expected_internship_stipend_inr", 35000)))
+                        inp.dispatch_event("input")
+                        inp.dispatch_event("change")
                         continue
                     is_expected = any(w in combined_label for w in ["expected", "desired", "target", "look"])
                     min_attr = inp.get_attribute("min") or ""
@@ -565,7 +571,8 @@ class LinkedInScraper(BaseScraper):
         file_input = modal.query_selector("input[type='file']")
         if file_input:
             try:
-                resume_file = os.path.abspath("resumes/HiteshChoudhary_Resume.pdf")
+                resume_rel = self.config.get("email_outreach", {}).get("default_resume_path", "resumes/resume.pdf")
+                resume_file = os.path.abspath(resume_rel)
                 if os.path.exists(resume_file):
                     file_input.set_input_files(resume_file)
             except Exception:

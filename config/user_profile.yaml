@@ -1,71 +1,167 @@
 personal_info:
-  full_name: Hitesh Choudhary
-  email: hiteshchoudhary2508@gmail.com
-  phone: +91 6375807336
-  location: Noida, Uttar Pradesh, India
-  current_city: Noida, Uttar Pradesh, India
-  linkedin_url: https://www.linkedin.com/in/hiteshchoudhary25/
-  github_url: https://github.com/Hiteshchoudhary25
-  # portfolio_url: https://alexjohnson.dev
-professional_summary: Java-focused software engineer with a strong foundation in OOPs and DSA, having solved 700+ problems on LeetCode in Java. Hands
- on experience building Java components and validating data across enterprise, Salesforce-integrated platforms at Coforge. Also builds full-stack, AI-integrated apps using the MERN stack and applies Python for data processing.
+  full_name: Cezzan Rangrej
+  email: cezzan29@gmail.com
+  phone: "+91 9588048151"
+  location: Bengaluru, Karnataka, India
+  current_city: Bengaluru, Karnataka, India
+  linkedin_url: https://linkedin.com/in/cezzan-rangrej
+  github_url: https://github.com/cezzanrangrej
+
+professional_summary: >
+  Software Engineer with hands-on internship experience in software
+  development, Python, REST APIs, and AI-powered applications.
+  Experienced in building backend services, integrating LLM APIs,
+  developing AI agents, and working with databases. Strong foundation
+  in Data Structures and Algorithms, OOPs, DBMS, Computer Networks,
+  and problem-solving. Interested in Software Development Engineer,
+  Backend Engineer, and AI Engineer opportunities.
 
 work_authorization:
   authorized_in_india: true
   authorized_in_us: false
   requires_sponsorship: false
+
 compensation_and_notice:
-  current_ctc_lpa: 4.25
-  expected_ctc_lpa: 6.00
-  current_ctc_inr: 425000
-  expected_ctc_inr: 600000
-  current_ctc_hundreds: 4250
-  expected_ctc_hundreds: 6000
-  notice_period_days: 30
+  currently_employed: false
+  current_ctc_lpa: 0
+  expected_ctc_lpa: 9
+  current_ctc_inr: 0
+  current_ctc_hundreds: 0
+  expected_ctc_inr: 900000
+  expected_ctc_hundreds: 9000
+  expected_ctc_min_inr: 900000
+  expected_ctc_max_inr: 1200000
+  expected_internship_stipend_inr: 35000
+  notice_period_days: 15
+  notice_period: Immediate
   negotiable_notice_period: true
+
 skills:
   primary:
-  - Java
-  - Salesforce
-  - Salesforce Admin
-  - Automation Engineer
-  - Python
-  - Machine Learning
-  - AWS
-  - Azure
+    - Python
+    - JavaScript
+    - SQL
+    - REST APIs
+    - FastAPI
+    - Node.js
+    - AI Agents
+    - LLM APIs
+    - JSON
+    - Data Structures and Algorithms
+    - Object-Oriented Programming
+
   secondary:
-  - Data Engineer
-  - AWS
-  - Redis
-  - GraphQL
-  - CI/CD
-  - Git
-  - Microservices
+    - C
+    - MySQL
+    - SQLite
+    - MongoDB
+    - PostgreSQL
+    - Docker
+    - Git
+    - Redis
+    - Machine Learning
+    - API Integration
+    - Webhooks
+    - Tool Calling
+    - ReAct
+    - AI Evaluation
+    - System Design Fundamentals
+
 experience:
-- title: gradudate Engineer 
-  company: Coforge Ltd (MNC)
-  location: Noida, India
-  start_date: 2025-12
-  end_date: Present
-  description: • Built and maintained 25+ Java components using Selenium WebDriver and TestNG within an OOP-based Page Object Model, 
-    working directly with enterprise platforms integrated with Salesforce, Snowflake, and CustDb. 
-    • Validated data integrity across Salesforce-integrated backend systems (CustDb, Polar, Core) using structured SQL queries, catching 
-    data-mismatch issues between transactions and database records ahead of production deployment. 
-    • Collaborated within a 4-member engineering team to design reusable Java components, improving consistency across sprints and 
-    reducing duplicate effort by ~30% on recurring release checks. 
-    • Performed REST API authentication, request/response, and status-code validation using Postman, strengthening reliability of API 
-    integrations across production systems. 
-    • Identified and logged 15–20 defects in Jira, including several high-severity issues resolved before release, contributing to platform 
-    stability for two production applications. 
+  - title: Software Development Engineer Intern
+    company: Enmaz
+    employment_type: Internship
+    responsibilities:
+      - Worked on software development projects involving API integrations.
+      - Contributed to backend development and API-dependent workflows.
+      - Worked on AI-driven application development and automation.
+      - Gained practical experience with software development and
+        integration workflows.
+
+projects:
+  - name: Cognitest
+    description: >
+      AI-driven API testing and validation platform focused on
+      automated positive, negative, and edge-case testing.
+    technologies:
+      - Python
+      - FastAPI
+      - PostgreSQL
+      - REST APIs
+      - AI
+
+  - name: ReconPilot
+    description: >
+      AI-powered financial reconciliation system using multiple
+      agents to investigate discrepancies, validate evidence,
+      and assist reconciliation workflows.
+    technologies:
+      - Python
+      - FastAPI
+      - SQLite
+      - React
+      - LLMs
+      - OpenRouter
+      - Server-Sent Events
+
+  - name: URL Shortener
+    description: >
+      Scalable URL shortening backend featuring Base62 encoding,
+      Redis caching, rate limiting, asynchronous processing,
+      and performance testing.
+    technologies:
+      - Python
+      - FastAPI
+      - PostgreSQL
+      - Redis
+      - Docker
+      - Nginx
+      - k6
+
+achievements:
+  - Finalist, Maverick Season 2
+  - Finalist, Odoo x NMIT 2024 Hackathon
+  - Winner, Department Mini Project Exhibition
+
 education:
-- degree: Bachelor of Technology in Computer Science
-  institution: JECRC University
-  graduation_year: 2026
-  gpa: 8.4/10.0
+  - degree: Bachelor of Engineering in Computer Science
+    specialization: Artificial Intelligence and Data Science
+    institution: R.N. Shetty Institute of Technology
+    graduation_year: 2027
+
 answers_to_common_questions:
-  years_of_experience: 1
+  primary_programming_language: Python
+  experience_level: Fresher
+  years_of_experience: 0
+  total_internships: 1
   highest_education: Bachelors Degree
   willing_to_relocate: true
   open_to_remote: true
   open_to_hybrid: true
-  preferred_work_mode: Hybrid or Remote
+  preferred_work_mode:
+    - Hybrid
+    - Remote
+    - On-site
+
+job_preferences:
+  preferred_roles:
+    - Software Development Engineer
+    - Backend Developer
+    - Python Developer
+    - AI Engineer
+    - Machine Learning Engineer
+    - Full Stack Developer
+
+  preferred_location:
+    - Bengaluru
+    - Hyderabad
+    - Pune
+    - Noida
+    - Gurugram
+    - Remote India
+
+  minimum_expected_stipend_inr: 35000
+  minimum_expected_ctc_lpa: 9
+  maximum_expected_ctc_lpa: 12
+  availability: Immediate
+  employment_status: Not Currently Employed

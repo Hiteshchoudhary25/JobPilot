@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import yaml
 import argparse
@@ -15,16 +16,23 @@ from core.browser_manager import BrowserSessionManager
 from outreach.email_sender import EmailSender
 from scrapers.linkedin import LinkedInScraper
 from scrapers.naukri import NaukriScraper
+from scrapers.indeed import IndeedScraper
+from scrapers.hirist import HiristScraper
 
 load_dotenv()
 console = Console()
 
-# Roles too senior or irrelevant — skip applying to these
-SENIORITY_BLACKLIST = [
-    "technical lead", "tech lead", "solutions architect", "staff software",
-    "senior salesforce", "lead software", "sr solutions", "data cloud sme",
-    "vlocity", "dynamics crm", "marketing cloud", "real estate"
-]
+SENIOR_TITLE_PATTERN = re.compile(
+    r"\b(senior|sr\.?|lead|tech\s+lead|technical\s+lead|team\s+lead|principal|staff|"
+    r"architect|manager|director|head\s+of|vp|chief|sme|sde[\s-]*(?:2|3|4|ii|iii|iv)|"
+    r"level[\s-]*[2345]|l[456]|mid[\s-]*senior|experienced|avp)\b"
+)
+EXP_REQ_PATTERN = re.compile(
+    r"(?:(?:minimum|min\.?|at\s+least)\s+(\d+)|"
+    r"(\d+)\s*\+\s*(?:years?|yrs?)|"
+    r"(\d+)\s*(?:-|to|–)\s*\d+\s*(?:years?|yrs?)|"
+    r"(\d+)\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp))\b"
+)
 
 def load_yaml_config(path: str) -> Dict[str, Any]:
     if not os.path.exists(path):
@@ -50,11 +58,121 @@ class JobPilotAgent:
         self.scrapers = {
             "linkedin": LinkedInScraper(self.settings, self.db, self.llm),
             "naukri": NaukriScraper(self.settings, self.db, self.llm),
+            "indeed": IndeedScraper(self.settings, self.db, self.llm),
+            "hirist": HiristScraper(self.settings, self.db, self.llm),
         }
 
-    def _is_too_senior(self, job_title: str) -> bool:
+    def _is_too_senior(self, job_title: str, job_description: str = "") -> Tuple[bool, str]:
+        """Strictly blocks senior, lead, or multi-year experienced roles for fresher eligibility."""
         title_lower = job_title.lower()
-        return any(s in title_lower for s in SENIORITY_BLACKLIST)
+        if SENIOR_TITLE_PATTERN.search(title_lower):
+            return True, f"Senior/lead title ineligible for fresher: {job_title}"
+
+        max_exp = int(self.criteria.get("search_parameters", {}).get("experience_range_years", {}).get("max", 1))
+        if max_exp <= 1:
+            combined = f"{job_title} {job_description}".lower()
+            for m in EXP_REQ_PATTERN.finditer(combined):
+                raw_min = next((g for g in m.groups() if g is not None), None)
+                if raw_min and int(raw_min) > max_exp and int(raw_min) <= 20:
+                    return True, f"Requires {raw_min}+ yrs experience (fresher only)"
+        return False, ""
+
+    def _is_allowed_stipend(self, job: JobPosting) -> Tuple[bool, str]:
+        """Rejects internship postings that explicitly offer unpaid or below-minimum monthly stipend."""
+        min_stipend = self.criteria.get("filtering_rules", {}).get("min_internship_stipend_inr", 0) or 0
+        if min_stipend <= 0 or "intern" not in job.title.lower():
+            return True, ""
+
+        text = f"{job.title} {job.description}".lower()
+        if "unpaid" in text:
+            return False, "Unpaid internship"
+
+        # Match explicit stipend/monthly amounts like "₹15,000", "rs. 20000", "25k/month", "15,000 - 25,000 / month"
+        amounts: List[int] = []
+        for m in re.finditer(
+            r"(?:stipend[^0-9]{0,25}|(?:₹|rs\.?|inr)\s*)(\d[\d,]{1,6})\s*(k)?(?:\s*[-–to]+\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]{1,6})\s*(k)?)?",
+            text,
+        ):
+            for idx in (1, 3):
+                raw_num = m.group(idx)
+                if not raw_num:
+                    continue
+                val = int(raw_num.replace(",", ""))
+                if m.group(idx + 1) == "k":
+                    val *= 1000
+                if 1000 <= val <= 300000:
+                    amounts.append(val)
+
+        if amounts and max(amounts) < min_stipend:
+            return False, f"Internship stipend ({max(amounts)} INR) below minimum {min_stipend}"
+        return True, ""
+
+    def _is_allowed_fulltime_ctc(self, job: JobPosting) -> Tuple[bool, str]:
+        """Rejects full-time roles that explicitly advertise a CTC below min_fulltime_ctc_lpa."""
+        min_ctc = float(self.criteria.get("filtering_rules", {}).get("min_fulltime_ctc_lpa", 0) or 0)
+        if min_ctc <= 0 or "intern" in job.title.lower():
+            return True, ""
+
+        text = f"{job.title} {job.description}".lower()
+        lpa_values: List[float] = []
+
+        # 1. Explicit LPA / Lacs / Lakhs (e.g. "4.5 - 7.5 LPA", "6 Lacs PA", "8 Lakhs per annum")
+        for m in re.finditer(
+            r"(\d+(?:\.\d+)?)\s*(?:[-–to]+\s*(\d+(?:\.\d+)?)\s*)?(?:lpa|lacs?\b|lakhs?\b)",
+            text,
+        ):
+            for idx in (1, 2):
+                raw_num = m.group(idx)
+                if not raw_num:
+                    continue
+                val = float(raw_num)
+                if 0.5 <= val <= 200:
+                    lpa_values.append(val)
+
+        # 2. Annual INR amounts (e.g. "₹5,00,000 - ₹7,00,000 a year", "CTC: Rs 600000")
+        for m in re.finditer(
+            r"(?:₹|rs\.?|inr)\s*(\d[\d,]{4,8})(?:\s*[-–to]+\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]{4,8}))?\s*(?:per\s*annum|p\.?a\.?|/yr|a\s*year|per\s*year|/year|annum)",
+            text,
+        ):
+            for idx in (1, 2):
+                raw_num = m.group(idx)
+                if not raw_num:
+                    continue
+                val = int(raw_num.replace(",", ""))
+                if 100000 <= val <= 20000000:
+                    lpa_values.append(val / 100000.0)
+
+        for m in re.finditer(
+            r"(?:ctc|salary|package|compensation)[^0-9]{0,20}(?:₹|rs\.?|inr)\s*(\d[\d,]{4,8})(?:\s*[-–to]+\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]{4,8}))?",
+            text,
+        ):
+            for idx in (1, 2):
+                raw_num = m.group(idx)
+                if not raw_num:
+                    continue
+                val = int(raw_num.replace(",", ""))
+                if 100000 <= val <= 20000000:
+                    lpa_values.append(val / 100000.0)
+
+        # 3. Monthly INR for full-time roles (only if no annual CTC was found)
+        if not lpa_values:
+            for m in re.finditer(
+                r"(?:₹|rs\.?|inr)\s*(\d[\d,]{1,6})\s*(k)?(?:\s*[-–to]+\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]{1,6})\s*(k)?)?\s*(?:per\s*month|p\.?m\.?|/month|/mo|a\s*month)",
+                text,
+            ):
+                for idx in (1, 3):
+                    raw_num = m.group(idx)
+                    if not raw_num:
+                        continue
+                    val = int(raw_num.replace(",", ""))
+                    if m.group(idx + 1) == "k":
+                        val *= 1000
+                    if 5000 <= val <= 1000000:
+                        lpa_values.append((val * 12) / 100000.0)
+
+        if lpa_values and max(lpa_values) < min_ctc:
+            return False, f"CTC ({max(lpa_values):g} LPA) below minimum {min_ctc:g} LPA"
+        return True, ""
 
     def _is_allowed_location(self, job: JobPosting) -> Tuple[bool, str]:
         """Enforces that non-local cities (Pune, Hyderabad, Bangalore) must be strictly Remote or Hybrid."""
@@ -68,9 +186,45 @@ class JobPilotAgent:
                     return False, f"On-site in {city} (only Remote/Hybrid accepted for {city})"
         return True, ""
 
+    def _apply_eligibility_filters(self, job: JobPosting) -> None:
+        """Scores a job and zeroes out fit_score if any fresher/location/stipend rule fails."""
+        score, reason = self.llm.evaluate_fit(job.title, job.description or "", self.profile)
+        job.fit_score = score
+        job.fit_reason = reason
+
+        blacklisted = self.criteria.get("filtering_rules", {}).get("blacklisted_keywords", [])
+        if any(b.lower() in job.title.lower() for b in blacklisted):
+            job.fit_score = 0
+            job.fit_reason = "Contains blacklisted keyword"
+            return
+
+        too_senior, senior_reason = self._is_too_senior(job.title, job.description or "")
+        if too_senior:
+            job.fit_score = 0
+            job.fit_reason = senior_reason
+            return
+
+        allowed_loc, loc_reason = self._is_allowed_location(job)
+        if not allowed_loc:
+            job.fit_score = 0
+            job.fit_reason = loc_reason
+            return
+
+        allowed_stipend, stipend_reason = self._is_allowed_stipend(job)
+        if not allowed_stipend:
+            job.fit_score = 0
+            job.fit_reason = stipend_reason
+            return
+
+        allowed_ctc, ctc_reason = self._is_allowed_fulltime_ctc(job)
+        if not allowed_ctc:
+            job.fit_score = 0
+            job.fit_reason = ctc_reason
+
     def search_all_platforms(self, limit_per_platform: int = 20) -> List[JobPosting]:
         console.print(Panel("[bold blue]Starting Multi-Platform Job Search & Ingestion[/bold blue]"))
         all_jobs: List[JobPosting] = []
+        seen_role_company: set = set()
         platforms = self.criteria.get("platforms_enabled", {})
         min_fit = self.criteria.get("filtering_rules", {}).get("min_fit_score", 50)
 
@@ -84,23 +238,16 @@ class JobPilotAgent:
             console.print(f"  -> Found {len(jobs)} jobs on {platform_name.upper()}")
 
             for job in jobs:
-                score, reason = self.llm.evaluate_fit(job.title, job.description or "", self.profile)
-                job.fit_score = score
-                job.fit_reason = reason
+                dedup_key = (job.title.strip().lower(), job.company.strip().lower())
+                if dedup_key in seen_role_company:
+                    continue
+                seen_role_company.add(dedup_key)
 
-                blacklisted = self.criteria.get("filtering_rules", {}).get("blacklisted_keywords", [])
-                if any(b.lower() in job.title.lower() for b in blacklisted):
-                    job.fit_score = 0
-                    job.fit_reason = "Contains blacklisted keyword"
-
-                # Check city-specific remote/hybrid rule (Pune, Hyderabad, Bangalore must be Remote/Hybrid)
-                allowed_loc, loc_reason = self._is_allowed_location(job)
-                if not allowed_loc:
-                    job.fit_score = 0
-                    job.fit_reason = loc_reason
-
+                self._apply_eligibility_filters(job)
                 self.db.save_job(job)
                 all_jobs.append(job)
+
+        all_jobs.sort(key=lambda j: j.fit_score or 0, reverse=True)
 
         table = Table(title="Job Postings Discovered & Evaluated", show_lines=True)
         table.add_column("Platform", style="cyan", width=10)
@@ -177,6 +324,16 @@ class JobPilotAgent:
             if not job.recruiter_emails:
                 continue
 
+            too_senior, senior_reason = self._is_too_senior(job.title, job.description or "")
+            if too_senior:
+                console.print(f"[dim]Skipping senior role email: {job.title} at {job.company} ({senior_reason})[/dim]")
+                continue
+
+            allowed_ctc, ctc_reason = self._is_allowed_fulltime_ctc(job)
+            if not allowed_ctc:
+                console.print(f"[dim]Skipping low-CTC role email: {job.title} at {job.company} ({ctc_reason})[/dim]")
+                continue
+
             for email in job.recruiter_emails:
                 # Skip if already sent (DB check) or already attempted this run (in-memory check)
                 if email in sent_this_run or self.db.email_already_sent(email):
@@ -217,7 +374,7 @@ class JobPilotAgent:
         if include_db_jobs:
             console.print("[cyan]Loading previously discovered jobs from DB for retry...[/cyan]")
             existing_ids = {j.id for j in jobs}
-            for platform in ["linkedin", "naukri"]:
+            for platform in ["linkedin", "naukri", "indeed", "hirist"]:
                 db_rows = self.db.get_jobs_for_platform(platform)
                 for row in db_rows:
                     if row["id"] in existing_ids:
@@ -255,14 +412,25 @@ class JobPilotAgent:
             if self.db.application_exists(job.id):
                 continue
 
-            if self._is_too_senior(job.title):
-                console.print(f"[dim]Skipping senior/irrelevant role: {job.title} at {job.company}[/dim]")
+            too_senior, senior_reason = self._is_too_senior(job.title, job.description or "")
+            if too_senior:
+                console.print(f"[dim]Skipping senior/experienced role: {job.title} at {job.company} ({senior_reason})[/dim]")
                 skipped_senior += 1
                 continue
 
             allowed_loc, loc_reason = self._is_allowed_location(job)
             if not allowed_loc:
                 console.print(f"[dim]Skipping on-site non-local role: {job.title} at {job.company} ({loc_reason})[/dim]")
+                continue
+
+            allowed_stipend, stipend_reason = self._is_allowed_stipend(job)
+            if not allowed_stipend:
+                console.print(f"[dim]Skipping low/unpaid internship: {job.title} at {job.company} ({stipend_reason})[/dim]")
+                continue
+
+            allowed_ctc, ctc_reason = self._is_allowed_fulltime_ctc(job)
+            if not allowed_ctc:
+                console.print(f"[dim]Skipping below-9LPA role: {job.title} at {job.company} ({ctc_reason})[/dim]")
                 continue
 
             scraper = self.scrapers.get(job.platform)
@@ -304,7 +472,7 @@ class JobPilotAgent:
 
     def login_platform(self, platform: str):
         if platform == "all":
-            for p in ["linkedin", "naukri"]:
+            for p in ["linkedin", "naukri", "indeed", "hirist"]:
                 self.browser_manager.interactive_login(p)
         else:
             self.browser_manager.interactive_login(platform)
@@ -327,7 +495,7 @@ def main():
                         help="Action to perform")
     parser.add_argument("job_id", nargs="?", default="", help="Job ID (for mark-applied)")
     parser.add_argument("--limit", type=int, default=20, help="Limit number of jobs per platform")
-    parser.add_argument("--platform", choices=["linkedin", "naukri", "all"], default="linkedin",
+    parser.add_argument("--platform", choices=["linkedin", "naukri", "indeed", "hirist", "all"], default="linkedin",
                         help="Platform to target")
     parser.add_argument("--include-db", action="store_true",
                         help="Also retry previously discovered jobs stored in DB (use with apply/run)")

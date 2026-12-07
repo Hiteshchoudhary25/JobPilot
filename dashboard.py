@@ -3,6 +3,7 @@ import os
 import webbrowser
 import json
 import csv
+import yaml
 from datetime import datetime, date
 
 DB_PATH = "tracker.db"
@@ -84,7 +85,16 @@ def fetch_data():
     except Exception as e:
         print(f"CSV export notice: {e}")
 
+    candidate_name = "JobPilot User"
+    try:
+        with open("config/user_profile.yaml", "r", encoding="utf-8") as f:
+            prof = yaml.safe_load(f) or {}
+            candidate_name = prof.get("personal_info", {}).get("full_name", candidate_name)
+    except Exception:
+        pass
+
     return {
+        "candidate_name": candidate_name,
         "applied_today": applied_today,
         "total_easy_applied": total_easy_applied,
         "total_queued_external": total_queued_external,
@@ -114,6 +124,7 @@ def build_html(d):
     total_discovered      = d["total_discovered"]
     total_emails          = d["total_emails"]
     emails_today          = d["emails_today"]
+    candidate_name        = d.get("candidate_name", "JobPilot User")
     today_str             = d["today_str"]
     generated_at          = d["generated_at"]
 
@@ -170,7 +181,7 @@ def build_html(d):
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>JobPilot Dashboard - Hitesh Choudhary</title>
+<title>JobPilot Dashboard - {candidate_name}</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
@@ -227,7 +238,7 @@ tr:hover td{{background:#263348}}
 <div class="topbar">
   <div>
     <h1>JobPilot Dashboard</h1>
-    <div class="sub">Hitesh Choudhary &nbsp;&middot;&nbsp; {today_str}</div>
+    <div class="sub">{candidate_name} &nbsp;&middot;&nbsp; {today_str}</div>
   </div>
   <div class="btn-group">
     <a href="discovered_jobs.csv" download class="btn">Download CSV</a>
